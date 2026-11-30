@@ -1,5 +1,5 @@
-import { PluginSettingTab, type SettingDefinitionItem } from 'obsidian';
-import { sponsorsSettingItems } from './license/github-obsidian';
+import { PluginSettingTab, type SettingDefinitionItem, type Setting } from 'obsidian';
+import { sponsorsSettingItems, proNoticeKind, renderProValueCard } from './license/github-obsidian';
 import { PRO_UI, isPro } from './pro';
 import { DEFAULT_MAP, FIELDS, TAGS, normalizeMap, type Field, type FieldMap } from './ris';
 import type NoteRisExportPlugin from './main';
@@ -101,7 +101,7 @@ export class NoteRisExportSettingTab extends PluginSettingTab {
 					control: { type: 'text' as const, key: `map.${f}`, defaultValue: DEFAULT_MAP[f] },
 				})),
 			},
-			...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : []),
+			{ name: 'Pro catalog value', visible: () => !this.plugin.pro || proNoticeKind(this.plugin.pro) === 'pitch', render: (setting: Setting) => { setting.settingEl.empty(); renderProValueCard(setting.settingEl, { pluginId: 'note-ris-export', surface: 'settings', detail: PRO_UI.proSummary }); } }, ...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : []),
 			{
 				name: 'Named field maps (Pro)',
 				desc: 'Save the field map above with a name. Select a name to use its map in the export window.',
