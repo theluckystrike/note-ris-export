@@ -28,9 +28,10 @@ export interface Preview extends Collected {
 
 /** FNV-1a 32-bit hash as 8 hex digits. Used only to see if a file still holds the text that the plugin wrote. */
 export function hash(text: string): string {
+	const s = typeof text === 'string' ? text : '';
 	let h = 0x811c9dc5;
-	for (let i = 0; i < text.length; i++) {
-		h ^= text.charCodeAt(i);
+	for (let i = 0; i < s.length; i++) {
+		h ^= s.charCodeAt(i);
 		h = Math.imul(h, 0x01000193) >>> 0;
 	}
 	return h.toString(16).padStart(8, '0');
@@ -71,8 +72,14 @@ export default class NoteRisExportPlugin extends Plugin {
 
 	onunload(): void {
 		this.stopped = true;
-		if (this.repeatTimer !== null) window.clearTimeout(this.repeatTimer);
+		if (this.repeatTimer !== null) {
+			window.clearTimeout(this.repeatTimer);
+			this.repeatTimer = null;
+		}
 		this.modal?.close();
+		this.modal = null;
+		this.settingTab = null;
+		this.pro = null;
 		resetPro();
 	}
 
@@ -108,7 +115,9 @@ export default class NoteRisExportPlugin extends Plugin {
 
 	/** Reads the notes of a folder from the metadata cache. The filter is Pro; without Pro it has no effect. */
 	collect(folderInput: string, filterText = ''): Collected {
-		const folder = normalizePath(folderInput.trim() || '/');
+		const rawFolder = typeof folderInput === 'string' ? folderInput.replace(/\\/g, '/').trim() : '';
+		const rawFilter = typeof filterText === 'string' ? filterText : '';
+		const folder = normalizePath(rawFolder || '/');
 		const root = folder === '/' || folder === '';
 		const label = root ? 'the vault root' : folder;
 		const none = (state: CollectState, message: string, total = 0): Collected => ({ state, message, total, sources: [] });
@@ -126,8 +135,8 @@ export default class NoteRisExportPlugin extends Plugin {
 		const n = files.length;
 		let picked = sources;
 		let message = `${n} reference note${n === 1 ? '' : 's'} in ${label}.`;
-		if (filterText.trim() && isPro()) {
-			const filter = parseFilter(filterText);
+		if (rawFilter.trim() && isPro()) {
+			const filter = parseFilter(rawFilter);
 			if (!filter) return none('bad-filter', 'Write the filter as key = value, for example collection = thesis.', n);
 			picked = sources.filter((s) => matchesFilter(s.props, filter));
 			if (picked.length === 0) return none('no-match', `No note in ${label} has ${filter.key} = ${filter.value}.`, n);
@@ -163,7 +172,8 @@ export default class NoteRisExportPlugin extends Plugin {
 
 	/** Creates a new file with a free name next to the output path. Never replaces a file. */
 	private async writeNew(text: string): Promise<string | null> {
-		const out = normalizePath(this.settings.output.trim() || DEFAULT_SETTINGS.output);
+		const rawOut = typeof this.settings.output === 'string' ? this.settings.output.replace(/\\/g, '/').trim() : '';
+		const out = normalizePath(rawOut || DEFAULT_SETTINGS.output);
 		const parent = out.includes('/') ? out.slice(0, out.lastIndexOf('/')) : '';
 		if (parent && !this.app.vault.getFolderByPath(parent)) {
 			new Notice(`Output folder ${parent} does not exist. No file was written.`);
@@ -236,6 +246,7 @@ export default class NoteRisExportPlugin extends Plugin {
 	}
 
 	private async repeatOnce(quiet: boolean): Promise<'none' | 'unchanged' | 'updated' | 'new' | 'blocked'> {
+		if (this.stopped) return 'blocked';
 		if (this.needsPro('Repeat export')) return 'blocked';
 		const last = this.settings.last;
 		if (!last) {
@@ -260,13 +271,14 @@ export default class NoteRisExportPlugin extends Plugin {
 				mine = hash(data) === last.hash;
 				return mine ? r.text : data;
 			});
+			if (this.stopped) return 'blocked';
 			if (mine) {
 				path = old.path;
 				result = 'updated';
 			}
 		}
 		if (!path) path = await this.writeNew(r.text);
-		if (!path) return 'blocked';
+		if (!path || this.stopped) return 'blocked';
 		this.settings.last = { ...last, path, hash: h };
 		await this.saveSettings();
 		new Notice(`Repeat export: ${r.count} reference${r.count === 1 ? '' : 's'} in ${path}`);

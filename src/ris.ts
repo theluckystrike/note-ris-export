@@ -59,7 +59,7 @@ export type ExportResult = { ok: true; count: number; text: string } | { ok: fal
 
 /** Fills empty or bad keys of a saved map with the default keys. */
 export function normalizeMap(saved: unknown): FieldMap {
-	const s = (saved && typeof saved === 'object' ? saved : {}) as Record<string, unknown>;
+	const s = (saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}) as Record<string, unknown>;
 	const out = { ...DEFAULT_MAP };
 	for (const f of FIELDS) {
 		const v = s[f];
@@ -68,20 +68,23 @@ export function normalizeMap(saved: unknown): FieldMap {
 	return out;
 }
 
-/** Each line break (CRLF, CR or LF) becomes one space. Then the ends are trimmed. */
+/** Each line break (CRLF, CR or LF) becomes one space. Strips a leading UTF-8 BOM and trims the ends. */
 export function oneLine(text: string): string {
-	return text.replace(/\r\n|\r|\n/g, ' ').trim();
+	if (typeof text !== 'string') return '';
+	return text.replace(/^\uFEFF/, '').replace(/\r\n|\r|\n/g, ' ').trim();
 }
 
 /** [[Lee]] gives Lee and [[Lee|J. Lee]] gives J. Lee. Other text stays as it is. */
 export function unlink(text: string): string {
-	const m = /^\[\[([^\]|]*)(?:\|([^\]]*))?\]\]$/.exec(text.trim());
-	if (!m) return text;
+	if (typeof text !== 'string') return '';
+	const clean = text.replace(/^\uFEFF/, '');
+	const m = /^\[\[([^\]|]*)(?:\|([^\]]*))?\]\]$/.exec(clean.trim());
+	if (!m) return clean;
 	return (m[2] ?? m[1] ?? '').trim();
 }
 
 function present(v: unknown): boolean {
-	return v !== undefined && v !== null && !(typeof v === 'string' && v.trim() === '');
+	return v !== undefined && v !== null && !(typeof v === 'string' && v.replace(/^\uFEFF/, '').trim() === '');
 }
 
 /** A string, or a finite number as text. Else null. */
@@ -93,15 +96,16 @@ function scalar(v: unknown): string | null {
 
 /** Reads one note with the field map. Gives a reference, or the list of errors for that note. */
 export function readReference(src: Source, map: FieldMap): { ref: Reference | null; errors: string[] } {
-	const p = src.props ?? {};
+	const p = src?.props && typeof src.props === 'object' && !Array.isArray(src.props) ? src.props : {};
 	const errors: string[] = [];
 	const get = (f: Field): unknown => p[map[f]];
 
 	let type = '';
 	const rawType = get('type');
+	const normType = typeof rawType === 'string' ? oneLine(rawType) : '';
 	if (!present(rawType)) errors.push(`missing type (property "${map.type}")`);
-	else if (typeof rawType !== 'string' || !(TYPES as readonly string[]).includes(rawType.trim())) errors.push(`unsupported type ${JSON.stringify(rawType)}; use JOUR, BOOK or CONF`);
-	else type = rawType.trim();
+	else if (typeof rawType !== 'string' || !(TYPES as readonly string[]).includes(normType)) errors.push(`unsupported type ${JSON.stringify(rawType)}; use JOUR, BOOK or CONF`);
+	else type = normType;
 
 	let title = '';
 	const rawTitle = get('title');
@@ -208,13 +212,16 @@ export function buildRis(sources: Source[], map: FieldMap): ExportResult {
 
 /** True when the path is in the folder or one of its subfolders. "" or "/" is the vault root. */
 export function inFolder(path: string, folder: string): boolean {
-	const f = folder.replace(/^\/+|\/+$/g, '');
-	return f === '' || path.startsWith(f + '/');
+	if (typeof path !== 'string') return false;
+	const normPath = path.replace(/\\/g, '/').replace(/^\/+/, '');
+	const f = typeof folder === 'string' ? folder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : '';
+	return f === '' || normPath.startsWith(f + '/');
 }
 
 /** "References.ris", then "References (2).ris", "References (3).ris" and so on. */
 export function freePath(base: string, exists: (path: string) => boolean): string {
-	const stem = base.replace(/\.ris$/i, '');
+	const clean = typeof base === 'string' ? base.replace(/\\/g, '/').trim() : '';
+	const stem = clean.replace(/\.ris$/i, '') || 'References';
 	let path = `${stem}.ris`;
 	for (let n = 2; exists(path); n++) path = `${stem} (${n}).ris`;
 	return path;
@@ -227,17 +234,28 @@ export interface Filter {
 
 /** "collection = thesis" gives { key: "collection", value: "thesis" }. Text without "=" gives null. */
 export function parseFilter(text: string): Filter | null {
-	const i = text.indexOf('=');
+	if (typeof text !== 'string') return null;
+	const clean = text.replace(/^\uFEFF/, '');
+	const i = clean.indexOf('=');
 	if (i < 0) return null;
-	const key = text.slice(0, i).trim();
-	const value = text.slice(i + 1).trim();
+	const key = clean.slice(0, i).trim();
+	const value = clean.slice(i + 1).trim();
 	return key && value ? { key, value } : null;
 }
 
 /** True when the property equals the value, or is a list that holds the value. Case matters. */
 export function matchesFilter(props: Record<string, unknown> | null, filter: Filter): boolean {
-	const v = props?.[filter.key];
-	const eq = (x: unknown) => (typeof x === 'string' ? unlink(x).trim() : typeof x === 'number' || typeof x === 'boolean' ? String(x) : null) === filter.value;
+	if (!props || typeof props !== 'object' || Array.isArray(props) || !filter?.key) return false;
+	const v = props[filter.key];
+	const eq = (x: unknown) => (
+		typeof x === 'string'
+			? oneLine(unlink(x))
+			: typeof x === 'number' && Number.isFinite(x)
+				? String(x)
+				: typeof x === 'boolean'
+					? String(x)
+					: null
+	) === filter.value;
 	return Array.isArray(v) ? v.some(eq) : eq(v);
 }
 

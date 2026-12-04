@@ -56,12 +56,14 @@ const str = (v: unknown, d: string): string => (typeof v === 'string' ? v : d);
 
 /** Fills gaps and drops bad values from saved data, so old or hand-edited data.json never breaks the plugin. */
 export function normalizeSettings(saved: Partial<NoteRisExportSettings> | null | undefined): NoteRisExportSettings {
-	const s = saved ?? {};
+	const s = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
 	const maps = Array.isArray(s.maps)
-		? s.maps.filter((m): m is NamedMap => !!m && typeof m.name === 'string' && !!m.name.trim()).map((m) => ({ name: m.name.trim(), map: normalizeMap(m.map) }))
+		? s.maps.filter((m): m is NamedMap => !!m && typeof m === 'object' && typeof m.name === 'string' && !!m.name.trim()).map((m) => ({ name: m.name.trim(), map: normalizeMap(m.map) }))
 		: [];
 	const l = s.last;
-	const last = l && typeof l === 'object' && typeof l.path === 'string' && typeof l.hash === 'string' ? { folder: str(l.folder, ''), filter: str(l.filter, ''), path: l.path, hash: l.hash } : null;
+	const last = l && typeof l === 'object' && !Array.isArray(l) && typeof l.path === 'string' && l.path.trim() !== '' && typeof l.hash === 'string'
+		? { folder: str(l.folder, ''), filter: str(l.filter, ''), path: l.path.replace(/\\/g, '/').trim(), hash: l.hash }
+		: null;
 	const output = str(s.output, '').trim();
 	return {
 		folder: str(s.folder, ''),

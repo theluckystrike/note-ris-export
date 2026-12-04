@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from 'obsidian-test-mocks/obsidian';
 import NoteRisExportPlugin, { hash } from '../src/main';
 import { bindPro, resetPro } from '../src/pro';
+import { DEFAULT_MAP, freePath, inFolder, matchesFilter, normalizeMap, oneLine, parseFilter, readReference, unlink } from '../src/ris';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../src/settings';
 import manifest from '../manifest.json';
 
@@ -229,4 +230,69 @@ describe('Pro features', () => {
 		expect(await text(app, 'References.ris')).toBe(EXPECTED);
 	});
 
+});
+
+describe('defensive edge cases', () => {
+	it('guards oneLine, unlink, parseFilter, and hash against non-string, UTF-8 BOM, and CRLF inputs', () => {
+		expect(oneLine(null as never)).toBe('');
+		expect(oneLine('\uFEFFLine 1\r\nLine 2\rLine 3\n')).toBe('Line 1 Line 2 Line 3');
+		expect(unlink(undefined as never)).toBe('');
+		expect(unlink('\uFEFF[[People/Kim|Kim]]')).toBe('Kim');
+		expect(parseFilter(null as never)).toBeNull();
+		expect(parseFilter('\uFEFFcollection = thesis\r\n')).toEqual({ key: 'collection', value: 'thesis' });
+		expect(hash(null as never)).toBe(hash(''));
+	});
+
+	it('normalizes Windows backslashes and empty inputs in inFolder and freePath', () => {
+		expect(inFolder('Refs\\Sub\\Lee.md', 'Refs\\Sub\\')).toBe(true);
+		expect(inFolder('Refs-old\\Lee.md', 'Refs')).toBe(false);
+		expect(inFolder(null as never, 'Refs')).toBe(false);
+		expect(inFolder('Lee.md', '\\')).toBe(true);
+		expect(freePath('Exports\\Thesis.ris', () => false)).toBe('Exports/Thesis.ris');
+		expect(freePath('   ', () => false)).toBe('References.ris');
+		expect(freePath('.ris', () => false)).toBe('References.ris');
+		expect(freePath(null as never, () => false)).toBe('References.ris');
+	});
+
+	it('rejects NaN, Infinity, and malformed props in readReference, matchesFilter, and normalizeMap', () => {
+		expect(normalizeMap(['type', 'title'])).toEqual(DEFAULT_MAP);
+		const bomRef = readReference({ path: 'Refs/bom.md', props: { type: '\uFEFFJOUR', title: '\uFEFFTitle\r\nSub', year: 2026 } }, DEFAULT_MAP);
+		expect(bomRef.errors).toEqual([]);
+		expect(bomRef.ref?.type).toBe('JOUR');
+		expect(bomRef.ref?.title).toBe('Title Sub');
+
+		const nanRef = readReference({ path: 'Refs/nan.md', props: { type: 'JOUR', title: Number.NaN, year: Number.POSITIVE_INFINITY } }, DEFAULT_MAP);
+		expect(nanRef.ref).toBeNull();
+		expect(nanRef.errors.length).toBe(2);
+
+		const arrayProps = readReference({ path: 'Refs/arr.md', props: ['bad'] as never }, DEFAULT_MAP);
+		expect(arrayProps.ref).toBeNull();
+		expect(arrayProps.errors).toContain('missing type (property "type")');
+
+		expect(matchesFilter({ n: Number.NaN }, { key: 'n', value: 'NaN' })).toBe(false);
+		expect(matchesFilter({ n: Number.POSITIVE_INFINITY }, { key: 'n', value: 'Infinity' })).toBe(false);
+		expect(matchesFilter(['bad'] as never, { key: '0', value: 'bad' })).toBe(false);
+		expect(matchesFilter({ tag: '\uFEFFthesis\r\n' }, { key: 'tag', value: 'thesis' })).toBe(true);
+	});
+
+	it('handles array settings, Windows paths in collect/exportRis, and idempotent onunload cleanup', async () => {
+		expect(normalizeSettings([] as never)).toEqual(DEFAULT_SETTINGS);
+		expect(normalizeSettings({ last: { folder: 'Refs', filter: '', path: '   ', hash: 'abc' } }).last).toBeNull();
+		expect(normalizeSettings({ last: { folder: 'Refs', filter: '', path: 'Exports\\Out.ris', hash: 'abc' } }).last?.path).toBe('Exports/Out.ris');
+
+		const { app, plugin } = await setup({ 'Refs/Sub/Lee.md': LEE });
+		await app.vault.createFolder('Exports');
+		plugin.settings.output = 'Exports\\Thesis.ris';
+		expect(plugin.preview('Refs\\Sub').state).toBe('ok');
+		expect(await plugin.exportRis('Refs\\Sub')).toBe('Exports/Thesis.ris');
+		expect(await text(app, 'Exports/Thesis.ris')).toBe(EXPECTED);
+
+		await plugin.onload();
+		pro(true);
+		plugin.onunload();
+		plugin.onunload();
+		expect(plugin.pro).toBeNull();
+		expect(plugin.modal).toBeNull();
+		expect(await plugin.repeatLast()).toBe('blocked');
+	});
 });
