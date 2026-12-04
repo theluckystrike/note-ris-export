@@ -103,7 +103,24 @@ export class NoteRisExportSettingTab extends PluginSettingTab {
 					control: { type: 'text' as const, key: `map.${f}`, defaultValue: DEFAULT_MAP[f] },
 				})),
 			},
-			{ name: 'Pro catalog value', visible: () => !this.plugin.pro || proNoticeKind(this.plugin.pro) === 'pitch', render: (setting: Setting) => { setting.settingEl.empty(); renderProValueCard(setting.settingEl, { pluginId: 'note-ris-export', surface: 'settings', detail: PRO_UI.proSummary }); } }, ...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : []),
+			{
+				name: 'Pro catalog value',
+				visible: () => !this.plugin.pro || proNoticeKind(this.plugin.pro) === 'pitch',
+				render: (setting: Setting) => {
+					setting.settingEl.empty();
+					renderProValueCard(setting.settingEl, {
+						pluginId: 'note-ris-export',
+						surface: 'settings',
+						detail: PRO_UI.proSummary,
+						proFeatures: [
+							'Save named field maps for separate reference collections',
+							'Export a filtered group of references from the review window',
+							'Repeat local RIS exports automatically when mapped fields change',
+						],
+					});
+				},
+			},
+			...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : []),
 			{
 				name: 'Named field maps (Pro)',
 				desc: 'Save the field map above with a name. Select a name to use its map in the export window.',
